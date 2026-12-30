@@ -4,13 +4,13 @@
 
 Find the failing service in a recorded microservice incident. Choose a window, compare calls before and after the fault, inspect sampled spans, and check a model's ranking against the injected service.
 
-![TracePilot replay of a cart failure](docs/replay.png)
-
 ## Try the cart incident
 
 1. Open Incident 01 and select 1m. The minute before injection has 0 failed AddItem calls out of 43. The following minute has 28 failures out of 31.
-2. Select the first orange bar. A sample shows status 9. The service logs include System.OverflowException. These signals share a time window but lack a common correlation ID.
-3. Switch to 12m. The rate rises to 394/397. Inspect other services, check the label and export the JSON report.
+2. Select the first coral bar. A sample shows status 9. The service logs include System.OverflowException. These signals share a time window but lack a common correlation ID.
+3. Switch to 12m. After the fault, 394 of 397 calls fail (99.2%). Choose another service in the ranking (Services on small screens). Check ground truth to compare the top prediction with the injected fault. Export the JSON report to review the selected operation alongside the ranking.
+
+Select Calls or p95 latency to change metrics without moving the cursor. Use the arrow buttons in Minute inspector or focus the selected chart minute and use Left, Right, Home or End. Minutes outside the comparison window remain available for inspection. See [DESIGN.md](DESIGN.md) for the interface decisions.
 
 ## Architecture
 
