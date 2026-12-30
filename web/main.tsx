@@ -1,23 +1,17 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import {
-  Activity,
   ArrowUpRight,
   BookOpen,
-  ChartNoAxesCombined,
-  Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
+  Clock3,
   Database,
   Download,
-  FlaskConical,
   History,
-  Layers,
   LoaderCircle,
-  Play,
-  ScanLine,
-  X,
+  RotateCw,
+  SquareStack,
 } from "lucide-react";
 import {
   api,
@@ -27,42 +21,67 @@ import {
   weights,
   type Case,
   type Result,
-  type Fact,
 } from "./store";
+import {
+  clock,
+  dataset,
+  fmt,
+  Modal,
+  pad,
+  repo,
+  serviceName,
+  Stepper,
+} from "./ui";
+import { Workbench } from "./Workbench";
 import "@fontsource-variable/inter";
-import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./style.css";
 
-const repo = "https://github.com/Jiarun-han/TracePilot";
-const dataset = "https://huggingface.co/datasets/phamquiluan/RCAEval";
-const fmt = (n: number) => n.toLocaleString("en-US");
-const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (s: number) => new Date(s * 1000).toISOString().slice(11, 19);
-const name = (s: string) =>
-  s.replace("service", "").replace("productcatalog", "product catalog");
-const pct = (n: number, d: number) =>
-  d ? ((n * 100) / d).toFixed(1) + "%" : "—";
-const rel = (n: number) => (n > 0 ? "+" : "") + n + "m";
-const windows = [1, 3, 6, 12];
+const horizons = [1, 3, 6, 12];
 type Entry = { id: number; h: number; service: string; at: number };
+type Replay = { data: Case; res: Result; h: number };
+
 function readHistory(): Entry[] {
   try {
-    return JSON.parse(localStorage.getItem("tp-v1") || "[]");
+    const list: Entry[] = JSON.parse(localStorage.getItem("tp-v1") || "[]");
+    return list
+      .filter(
+        (e) =>
+          ids.includes(e?.id) &&
+          horizons.includes(e.h) &&
+          typeof e.service === "string" &&
+          Number.isFinite(e.at),
+      )
+      .slice(0, 30);
   } catch {
     return [];
   }
 }
 function save(e: Entry) {
-  const history = [e, ...readHistory()].slice(0, 30);
   try {
-    localStorage.setItem("tp-v1", JSON.stringify(history));
+    localStorage.setItem(
+      "tp-v1",
+      JSON.stringify([e, ...readHistory()].slice(0, 30)),
+    );
   } catch {
-    /* storage disabled */
+    // Replays still work with browser storage disabled.
   }
 }
-function download(data: object) {
+function download({ data, res, h }: Replay, selected?: string) {
+  const item =
+    res.ranking.find((r) => r.service === selected) ?? res.ranking[0];
+  const report = {
+    incident: data.id,
+    epoch: data.epoch,
+    horizon: h,
+    model: weights,
+    ...res,
+    evidence: data.rows.filter(
+      (f) => f.service === item.service && f.op === item.op,
+    ),
+  };
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
   );
   const a = document.createElement("a");
   a.href = url;
@@ -71,384 +90,127 @@ function download(data: object) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function Timeline({
-  facts,
-  h,
-  minute,
-  choose,
-}: {
-  facts: Fact[];
-  h: number;
-  minute: number;
-  choose: (n: number) => void;
-}) {
-  const [hover, setHover] = useState<number>();
-  const slots = Array.from({ length: 24 }, (_, i) =>
-    facts.find((r) => r.minute === i - 12),
-  );
-  const top = Math.max(1, ...facts.map((r) => r.calls));
-  const tick = Math.max(1, Math.ceil(top / 4));
+function Method() {
   return (
-    <div className="plot">
-      <div className="ticks">
-        {[4, 3, 2, 1, 0].map((n) => (
-          <span key={n}>{tick * n}</span>
-        ))}
-      </div>
-      <div className="graph">
-        <div
-          className="shading"
-          style={{
-            left: ((12 - h) / 24) * 100 + "%",
-            width: (h / 12) * 100 + "%",
-          }}
-        />
-        <div className="injection">
-          <span>Fault injected</span>
-        </div>
-        {slots.map((f, i) => {
-          const m = i - 12;
-          return (
-            <button
-              key={i}
-              disabled={!f}
-              className={
-                "col " +
-                (minute === m ? "active " : "") +
-                (m < -h || m >= h ? "dim" : "")
-              }
-              aria-label={
-                rel(m) +
-                " " +
-                (f ? f.failed + " failed, " + f.calls + " calls" : "no calls")
-              }
-              onClick={() => choose(m)}
-              onMouseEnter={() => setHover(m)}
-              onMouseLeave={() => setHover(undefined)}
-              onFocus={() => setHover(m)}
-              onBlur={() => setHover(undefined)}
-            >
-              {f && (
-                <>
-                  <i
-                    className="ok"
-                    style={{ height: ((f.known - f.failed) * 25) / tick + "%" }}
-                  />
-                  <i
-                    className="bad"
-                    style={{ height: (f.failed * 25) / tick + "%" }}
-                  />
-                  <i
-                    className="unknown"
-                    style={{ height: ((f.calls - f.known) * 25) / tick + "%" }}
-                  />
-                </>
-              )}
-              {hover === m && f && (
-                <span className={"tip " + (m > 5 ? "left" : "")}>
-                  {rel(m)} · {f.failed}/{f.known} failed
-                  <br />
-                  p95 {f.p95.toFixed(2)} ms
-                </span>
-              )}
-            </button>
-          );
-        })}
-        <div className="axis">
-          {[-12, -8, -4, 0, 4, 8, 12].map((i) => (
-            <span key={i}>{rel(i)}</span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-function Evidence({ f }: { f: Fact }) {
-  const sample = f.sample;
-  return (
-    <section className="evidence panel">
-      <div className="spread">
-        <h2>
-          <ScanLine /> Minute inspector
-        </h2>
-        <code>
-          {rel(f.minute)} → {rel(f.minute + 1)}
-        </code>
-      </div>
-      <div className="facts">
-        {[
-          ["Calls", fmt(f.calls)],
-          ["Failures", fmt(f.failed)],
-          ["p95 latency", f.p95.toFixed(2) + " ms"],
-          ["CPU signal", f.cpu?.toFixed(2) ?? "—"],
-          ["Error logs", fmt(f.errors)],
-        ].map(([l, v]) => (
-          <div key={l}>
-            <small>{l}</small>
-            <b>{v}</b>
-          </div>
-        ))}
-      </div>
-      <div className="log">
-        <p>
-          <em>TRACE</em> {clock(sample.at)} UTC &nbsp; {sample.caller} →{" "}
-          {f.service} / {f.op} &nbsp; status {sample.code ?? "unknown"} ·{" "}
-          {sample.us} µs
-        </p>
-        <p>
-          <em>ID</em> {sample.trace}
-        </p>
-        <p>
-          <em>LOG</em>{" "}
-          {f.signature ?? "No matching error signature in this minute"}
-        </p>
-      </div>
-      <small>
-        One sampled client span. Log counts and CPU readings cover the whole
-        service in this minute.
-      </small>
-    </section>
-  );
-}
-function Workbench({
-  data,
-  res,
-  h,
-  again,
-}: {
-  data: Case;
-  res: Result;
-  h: number;
-  again: () => void;
-}) {
-  const [choice, select] = useState(0),
-    [gold, reveal] = useState(false);
-  const r = res.ranking[choice],
-    lead = res.ranking[0];
-  const facts = data.rows.filter(
-    (f) => f.service === r.service && f.op === r.op,
-  );
-  const [m, setM] = useState(0);
-  const focus =
-    facts.find((f) => f.minute === m) ??
-    facts.find((f) => f.minute >= 0) ??
-    facts[0];
-  const contributions = [r.rise, r.volume, r.delay, r.exceptions].map(
-    (x, i) => x * weights.weights[i],
-  );
-  return (
-    <div className="workspace">
-      <div className="leftcol">
-        <section className="panel timeline">
-          <div className="spread">
-            <h2>
-              <Activity /> Call activity
-            </h2>
-            <div className="key">
-              <span>Success</span>
-              <span>Failed</span>
-              {facts.some((f) => f.known < f.calls) && <span>Unknown</span>}
-            </div>
-          </div>
-          <div className="route">
-            {r.service} <span>/</span> {r.op}
-          </div>
-          <div className="numbers">
-            <div>
-              <small>Failure rate</small>
-              <strong className={r.failed ? "orange" : ""}>
-                {pct(r.failed, r.total)}
-              </strong>
-            </div>
-            <div>
-              <small>Failed calls</small>
-              <strong>
-                {fmt(r.failed)} <i>/ {fmt(r.total)}</i>
-              </strong>
-            </div>
-            <div>
-              <small>Before injection</small>
-              <strong>{pct(r.previous_failed, r.previous)}</strong>
-            </div>
-          </div>
-          <Timeline facts={facts} h={h} minute={focus.minute} choose={setM} />
-          <div className="caption">
-            Select a bar to inspect its trace · {h} min before vs. {h} min after
-          </div>
-        </section>
-        <Evidence f={focus} />
-      </div>
-      <aside>
-        <section className="diagnosis">
-          <div className="spread">
-            <span className="over">
-              <Layers /> Model diagnosis
-            </span>
-            <code>{weights.version}</code>
-          </div>
-          <h1>
-            {name(lead.service)}
-            <span> service</span>
-          </h1>
-          <p>
-            {lead.op} failed on {fmt(lead.failed)} of {fmt(lead.total)} calls
-            after injection, compared with {fmt(lead.previous_failed)} of{" "}
-            {fmt(lead.previous)} before.
-          </p>
-          <div className="spread rankhead">
-            <span>Service ranking</span>
-            <span>Score</span>
-          </div>
-          {res.ranking.map((a, i) => (
-            <button
-              className={"rank " + (choice === i ? "sel" : "")}
-              key={a.service}
-              onClick={() => {
-                select(i);
-                setM(0);
-              }}
-            >
-              <code>{pad(i + 1)}</code>
-              <span>{name(a.service)}</span>
-              <code>{a.score.toFixed(2)}</code>
-              <ChevronRight />
-            </button>
-          ))}
-          <button className="reveal" onClick={() => reveal(!gold)}>
-            {gold ? (
-              <>
-                <Check /> Label · {res.gold}{" "}
-                {res.gold === lead.service ? "(match)" : "(miss)"}
-              </>
-            ) : (
-              <>
-                <FlaskConical /> Check against ground truth
-              </>
-            )}
-          </button>
-          {gold && (
-            <a
-              className="source"
-              href={dataset + "/tree/main/" + res.source}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {res.source} ↗
-            </a>
-          )}
-        </section>
-        <section className="panel weights">
-          <h2>
-            <ChartNoAxesCombined /> Why this score?
-          </h2>
-          <p>{r.op} · contribution to log odds</p>
-          {[
-            "Failure rate change",
-            "Excess failures",
-            "Latency shift",
-            "Log anomalies",
-          ].map((l, i) => (
-            <div className="contrib" key={l}>
-              <span>{l}</span>
-              <div>
-                <i
-                  style={{
-                    width:
-                      (Math.abs(contributions[i]) /
-                        Math.max(1, ...contributions.map(Math.abs))) *
-                        100 +
-                      "%",
-                    background: contributions[i] < 0 ? "#d97146" : "",
-                  }}
-                />
-              </div>
-              <code>{contributions[i].toFixed(2)}</code>
-            </div>
-          ))}
-          <small>
-            Includes a {weights.bias.toFixed(2)} intercept. Scores rank
-            hypotheses and do not establish causality.
-          </small>
-        </section>
-        <div className="tools">
-          <button
-            onClick={() =>
-              download({
-                incident: data.id,
-                epoch: data.epoch,
-                horizon: h,
-                model: weights,
-                ...res,
-                evidence: facts,
-              })
-            }
-          >
-            <Download /> Export report
-          </button>
-          <button onClick={again}>
-            <Play /> Run again
-          </button>
-        </div>
-      </aside>
+    <div className="prose">
+      <h3>How the replay works</h3>
+      <p>
+        Each incident is a controlled fault in Online Boutique. Choose a window
+        to compare equal intervals before and after the injection. The timeline
+        always shows all 24 minutes. The first minute after injection starts at
+        0m.
+      </p>
+      <p>
+        The failure rate counts client RPCs with a recorded status. Any nonzero
+        status is a failure. The chart also shows calls with unknown statuses,
+        which are excluded from the rate. A sample and a service log in the same
+        minute may be unrelated.
+      </p>
+      <h3>Ranking services</h3>
+      <p>
+        PostgreSQL computes four features per operation. A logistic regression
+        trained on 20 runs scores each operation. Each service takes its highest
+        score. Each row shows the post-fault failure rate of that operation.
+        Call trends use a separate scale per row. High scores are clues, not
+        proof of causality.
+      </p>
+      <h3>10 / 10 first-ranked matches</h3>
+      <p>
+        These are the same ten replays at 1, 3, 6 and 12 minutes. Repetition 1
+        was reserved for evaluation. Training repetitions 2 and 3 include the
+        same fault families. Results do not measure performance on new systems
+        or unseen failures.
+      </p>
+      <p>
+        {api
+          ? "FastAPI queries the PostgreSQL server."
+          : "This demo runs the same SQL functions locally with PGlite. The repository includes a FastAPI and PostgreSQL stack."}{" "}
+        History stays in this browser.
+      </p>
+      <a href={repo + "#method"} target="_blank" rel="noreferrer">
+        Read the implementation <ArrowUpRight />
+      </a>
     </div>
   );
 }
 
 function App() {
-  const [id, pick] = useState(1),
-    [h, period] = useState(12),
-    [seq, retry] = useState(0);
-  const [state, set] = useState<{ data: Case; res: Result }>(),
-    [error, fail] = useState(false);
-  const [modal, open] = useState("");
+  const [id, pick] = useState(ids[0]);
+  const [h, period] = useState(12);
+  const [seq, retry] = useState(0);
+  const [result, setResult] = useState<Replay>();
+  const [error, fail] = useState(false);
+  const [selected, select] = useState<string>();
+  const [modal, open] = useState<"Method" | "Run history">();
+  const history = modal === "Run history" ? readHistory() : [];
+  const idx = ids.indexOf(id);
+  const ready = result && result.data.id === id && result.h === h;
+
   function change(i: number, w: number) {
+    if (i !== id || modal === "Run history") select(undefined);
     pick(i);
     period(w);
-    retry((x) => x + 1);
-    open("");
+    retry((s) => s + 1);
+    setResult(undefined);
+    fail(false);
+    open(undefined);
   }
   useEffect(() => {
     let active = true;
-    set(undefined);
-    fail(false);
-    inspect(id)
-      .then(async (data) => ({ data, res: await run(id, h) }))
-      .then((x) => {
-        if (active) {
-          if (!x.res.ranking.length) throw Error("Empty window");
-          set(x);
-          save({ id, h, service: x.res.ranking[0].service, at: Date.now() });
-        }
-      })
-      .catch((e) => {
+    async function load() {
+      const data = await inspect(id);
+      if (!active) return;
+      const res = await run(id, h);
+      if (!active) return;
+      if (!res.ranking.length) throw Error("Empty window");
+      setResult({ data, res, h });
+      save({ id, h, service: res.ranking[0].service, at: Date.now() });
+    }
+    load().catch((e) => {
+      if (active) {
         console.error(e);
-        if (active) fail(true);
-      });
+        fail(true);
+      }
+    });
     return () => {
       active = false;
     };
   }, [id, h, seq]);
-  useEffect(() => {
-    window.onkeydown = (e) => {
-      if (e.key === "Escape") open("");
-    };
-    return () => {
-      window.onkeydown = null;
-    };
-  }, []);
   return (
     <>
       <header>
-        <nav>
+        <nav className="shell">
           <div className="brand">
-            <Activity /> TracePilot
+            <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="9" fill="currentColor" />
+              <path
+                d="M5 17h5l4-10 4 18 4-11 2 3h3"
+                stroke="white"
+                fill="none"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            TracePilot
           </div>
+          <span className="app-title">Incident replay</span>
           <div className="links">
-            <button onClick={() => open("Run history")}>
-              <History /> <span>History</span>
+            <button
+              onClick={() => open("Run history")}
+              aria-label="History"
+              title="History"
+            >
+              <History />
+              <span>History</span>
             </button>
-            <button onClick={() => open("Method")}>
-              <BookOpen /> <span>Method</span>
+            <button
+              onClick={() => open("Method")}
+              aria-label="Method"
+              title="Method"
+            >
+              <BookOpen />
+              <span>Method</span>
             </button>
             <a href={repo} target="_blank" rel="noreferrer">
               GitHub <ArrowUpRight />
@@ -456,19 +218,10 @@ function App() {
           </div>
         </nav>
       </header>
-      <main>
-        <div className="toolbar">
-          <div>
-            <div className="over">
-              Online Boutique <b>/</b> RCAEval · RE3-OB
-            </div>
+      <main className="shell">
+        <div className="toolbar row">
+          <div className="case">
             <div className="chooser">
-              <button
-                aria-label="Previous incident"
-                onClick={() => change(id === 1 ? 10 : id - 1, h)}
-              >
-                <ChevronLeft />
-              </button>
               <label>
                 Incident {pad(id)} <ChevronDown />
                 <select
@@ -483,58 +236,106 @@ function App() {
                   ))}
                 </select>
               </label>
-              <button
-                aria-label="Next incident"
-                onClick={() => change(id === 10 ? 1 : id + 1, h)}
-              >
-                <ChevronRight />
-              </button>
+              <Stepper
+                unit="incident"
+                previous={() =>
+                  change(ids[(idx + ids.length - 1) % ids.length], h)
+                }
+                next={() => change(ids[(idx + 1) % ids.length], h)}
+              />
+            </div>
+            <div className="meta">
+              <span>
+                <SquareStack /> Online Boutique
+              </span>
+              {ready && (
+                <span>
+                  <Clock3 />
+                  {new Date(result.data.epoch * 1000).toLocaleDateString(
+                    "en-GB",
+                    {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      timeZone: "UTC",
+                    },
+                  )}{" "}
+                  · {clock(result.data.epoch)} UTC
+                </span>
+              )}
             </div>
           </div>
-          <div className="horizon">
-            <small>Analysis window</small>
-            <div>
-              {windows.map((w) => (
+          <div className="window-tools">
+            <span>Analysis window</span>
+            <div className="segments" role="group" aria-label="Analysis window">
+              {horizons.map((w) => (
                 <button
                   key={w}
                   aria-pressed={h === w}
-                  onClick={() => change(id, w)}
+                  onClick={() => {
+                    if (w !== h) change(id, w);
+                  }}
                 >
                   {w}m
                 </button>
               ))}
             </div>
           </div>
+          <div className="actions">
+            <button
+              className="icon-button"
+              disabled={!ready}
+              onClick={() => change(id, h)}
+              aria-label="Run again"
+              title="Run again"
+            >
+              <RotateCw />
+            </button>
+            <button
+              className="export"
+              disabled={!ready}
+              onClick={() => result && download(result, selected)}
+              aria-label="Export report"
+              title="Export report as JSON"
+            >
+              <Download />
+              <span>Export report</span>
+            </button>
+          </div>
         </div>
-        {state ? (
+        {ready ? (
           <>
-            <div className="meta">
-              <span>
-                {new Date(state.data.epoch * 1000).toISOString().slice(0, 10)} ·{" "}
-                {clock(state.data.epoch)} UTC
-              </span>
-              <span>{fmt(state.data.spans)} source spans</span>
-              <span>{fmt(state.data.logs)} logs</span>
-              <span>
-                <Database />{" "}
-                {api ? "FastAPI · PostgreSQL" : "In-browser PostgreSQL"}
-              </span>
-            </div>
-            <Workbench
-              key={seq}
-              data={state.data}
-              res={state.res}
-              h={h}
-              again={() => change(id, h)}
-            />
+            <Workbench {...result} selected={selected} onSelect={select} />
+            <footer className="row">
+              <div>
+                <span>
+                  <Database />
+                  {api ? "FastAPI · PostgreSQL" : "In-browser PostgreSQL"}
+                </span>
+                <span>{fmt(result.data.spans)} source spans</span>
+                <span>{fmt(result.data.logs)} logs</span>
+              </div>
+              <div>
+                <a href={dataset} target="_blank" rel="noreferrer">
+                  RCAEval · RE3-OB <ArrowUpRight />
+                </a>
+                <a
+                  href="https://jiarunhan.com"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Jiarun Han <ArrowUpRight />
+                </a>
+              </div>
+            </footer>
           </>
         ) : (
-          <section className="panel loading" role="status">
+          <section className="loading panel" role="status">
             {error ? (
               <>
                 <p>
-                  Unable to load this replay. Check your connection and
-                  WebAssembly support.
+                  Couldn’t load the replay. Check your connection
+                  {!api && " and WebAssembly support"}.
                 </p>
                 <button onClick={() => location.reload()}>Reload</button>
               </>
@@ -545,76 +346,34 @@ function App() {
             )}
           </section>
         )}
-        <footer>
-          <a href="https://jiarunhan.com">Jiarun Han ↗</a>
-          <a href={dataset}>Data · RCAEval ↗</a>
-        </footer>
       </main>
       {modal && (
-        <div className="overlay" onClick={() => open("")}>
-          <section
-            className="panel modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={modal}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="spread">
-              <h2>{modal}</h2>
-              <button autoFocus aria-label="Close" onClick={() => open("")}>
-                <X />
-              </button>
+        <Modal title={modal} close={() => open(undefined)}>
+          {modal === "Method" ? (
+            <Method />
+          ) : (
+            <div className="history">
+              <p>
+                {history.length
+                  ? "Recent runs in this browser"
+                  : "No runs in this browser yet."}
+              </p>
+              {history.map((e, i) => (
+                <button
+                  className="entry"
+                  key={i}
+                  onClick={() => change(e.id, e.h)}
+                >
+                  <span>Incident {pad(e.id)}</span>
+                  <span className="service-name">{serviceName(e.service)}</span>
+                  <code>{e.h}m</code>
+                  <small>{new Date(e.at).toLocaleTimeString("en-GB")}</small>
+                  <ChevronRight />
+                </button>
+              ))}
             </div>
-            {modal === "Method" ? (
-              <>
-                <h3>How the replay works</h3>
-                <p>
-                  Each incident is a controlled fault in Online Boutique. Select
-                  a time window to compare equal intervals before and after the
-                  known injection time. Counts use client RPCs with a recorded
-                  status. A nonzero code counts as a failure.
-                </p>
-                <h3>Ranking services</h3>
-                <p>
-                  PostgreSQL computes four features per operation. A logistic
-                  regression trained on 20 runs scores each operation. Each
-                  service takes its highest score. Logs are service-wide error
-                  signatures. A sampled trace and a log in the same minute may
-                  be unrelated.
-                </p>
-                <h3>10 / 10 first-ranked matches</h3>
-                <p>
-                  Replay set only, at 1, 3, 6 and 12 minutes. Repetition 1 of
-                  each scenario was reserved for evaluation. Repetitions 2 and 3
-                  include the same fault families. These results do not measure
-                  performance on new systems or unseen failures.
-                </p>
-                <p>
-                  {api
-                    ? "FastAPI queries the PostgreSQL server."
-                    : "This demo runs the same SQL functions locally with PGlite. The repository includes a separate FastAPI and PostgreSQL stack."}{" "}
-                  History is local to this browser.
-                </p>
-                <a href={repo + "#method"}>Read the implementation ↗</a>
-              </>
-            ) : (
-              <>
-                <p>Recent runs in this browser</p>
-                {readHistory().map((e, i) => (
-                  <button
-                    className="entry"
-                    key={i}
-                    onClick={() => change(e.id, e.h)}
-                  >
-                    <b>Incident {pad(e.id)}</b> {e.h}m · {name(e.service)}{" "}
-                    <small>{new Date(e.at).toLocaleTimeString()}</small>
-                    <ChevronRight />
-                  </button>
-                ))}
-              </>
-            )}
-          </section>
-        </div>
+          )}
+        </Modal>
       )}
     </>
   );
